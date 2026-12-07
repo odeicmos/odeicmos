@@ -116,3 +116,21 @@ def test_role_revocation_requires_a_reason():
             tenant_id="tenant-a", facility_id="facility-a", user_id="sub-1",
             user_issuer="https://id.example", role="clinician", reason="no",
         )
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "medical_records_officer", "privacy_officer", "data_protection_officer",
+        "maintenance_officer", "clinical_engineer", "quality_officer",
+        "clinical_governance_officer", "hr_manager",
+    ],
+)
+def test_every_domain_authorization_role_can_be_assigned_and_revoked(role):
+    values = {
+        "tenant_id": "tenant-a", "facility_id": "facility-a",
+        "user_id": "subject-1", "user_issuer": "https://id.example",
+        "role": role,
+    }
+    assert RoleAssignmentCreate(**values).role == role
+    assert RoleAssignmentRevoke(**(values | {"reason": "Access no longer required"})).role == role
