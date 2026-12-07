@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pymongo import ASCENDING, DESCENDING
 from pymongo.asynchronous.database import AsyncDatabase
 
-CURRENT_SCHEMA_VERSION = "2026.11.28.1"
+CURRENT_SCHEMA_VERSION = "2026.12.07.1"
 
 
 async def apply_control_plane_indexes(db: AsyncDatabase) -> None:
@@ -331,6 +331,19 @@ async def apply_control_plane_indexes(db: AsyncDatabase) -> None:
     await db.appointments.create_index(
         [("tenant_id", ASCENDING), ("facility_id", ASCENDING), ("practitioner_subject", ASCENDING), ("starts_at", ASCENDING), ("ends_at", ASCENDING)],
         name="ix_appointment_practitioner_time",
+    )
+
+    await db.queue_entries.create_index(
+        [("tenant_id", ASCENDING), ("facility_id", ASCENDING), ("queue_id", ASCENDING)],
+        unique=True, name="uq_queue_entry_scope_id",
+    )
+    await db.queue_entries.create_index(
+        [("tenant_id", ASCENDING), ("facility_id", ASCENDING), ("appointment_id", ASCENDING)],
+        unique=True, name="uq_queue_entry_per_appointment",
+    )
+    await db.queue_entries.create_index(
+        [("tenant_id", ASCENDING), ("facility_id", ASCENDING), ("status", ASCENDING), ("arrived_at", ASCENDING)],
+        name="ix_queue_facility_status_arrival",
     )
 
     # Creating this index also provisions the lock collection before API transactions
