@@ -21,6 +21,7 @@ from odei_api.security import Principal, authorize_facility_access, require_prin
 
 router = APIRouter(prefix="/sync", tags=["offline-synchronization"])
 DEVICE_ROLES = ["facility_admin", "medical_records_officer", "clinician", "nurse", "pharmacist", "lab_scientist"]
+SYNC_PAYLOAD_ROLES = ["facility_admin", "privacy_officer", "data_protection_officer"]
 
 
 class DeviceEnrollmentCreate(BaseModel):
@@ -206,9 +207,7 @@ async def get_sync_change(
     db = _db(request)
     await authorize_facility_access(
         request, principal, tenant_id, facility_id,
-        ["facility_admin", "medical_records_officer", "privacy_officer",
-         "data_protection_officer", "clinician", "nurse", "pharmacist",
-         "lab_scientist", "finance_officer", "procurement_officer"],
+        SYNC_PAYLOAD_ROLES,
     )
     change = await db.sync_inbox.find_one({
         "tenant_id": tenant_id, "facility_id": facility_id, "change_id": change_id,
