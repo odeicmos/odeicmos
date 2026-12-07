@@ -125,23 +125,35 @@ async def check_in_appointment(appointment_id: str, payload: AppointmentAction, 
                               principal: Principal = Depends(require_principal)):
     db = _db(request)
     await authorize_facility_access(request, principal, payload.tenant_id, payload.facility_id, DESK_ROLES)
-    now = datetime.now(timezone.utc)
+    now, queue_id = datetime.now(timezone.utc), str(uuid4())
     client = request.app.state.mongo_client
-    async with await client.start_session() as session:
-        async with session.start_transaction():
-            appointment = await db.appointments.find_one({"tenant_id": payload.tenant_id,
-                "facility_id": payload.facility_id, "appointment_id": appointment_id,
-                "status": "booked"}, session=session)
-            if appointment is None:
-                raise HTTPException(status_code=404, detail="Booked appointment not found")
-            changed = await db.appointments.update_one({"_id": appointment["_id"], "status": "booked"},
-                {"$set": {"status": "checked_in", "checked_in_at": now,
-                          "checked_in_by_subject": principal.subject}}, session=session)
-            if changed.modified_count != 1:
-                raise HTTPException(status_code=409, detail="Appointment state changed; retry")
-            await _audit(db, session, principal, "appointment.check_in", appointment_id,
-                         payload.tenant_id, payload.facility_id)
-    return {"appointment_id": appointment_id, "status": "checked_in", "checked_in_at": now}
+    try:
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                appointment = await db.appointments.find_one({"tenant_id": payload.tenant_id,
+                    "facility_id": payload.facility_id, "appointment_id": appointment_id,
+                    "status": "booked"}, session=session)
+                if appointment is None:
+                    raise HTTPException(status_code=404, detail="Booked appointment not found")
+                changed = await db.appointments.update_one({"_id": appointment["_id"], "status": "booked"},
+                    {"$set": {"status": "checked_in", "checked_in_at": now,
+                              "checked_in_by_subject": principal.subject}}, session=session)
+                if changed.modified_count != 1:
+                    raise HTTPException(status_code=409, detail="Appointment state changed; retry")
+                await db.queue_entries.insert_one({
+                    "queue_id": queue_id, "appointment_id": appointment_id,
+                    "tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
+                    "patient_id": appointment["patient_id"], "status": "waiting",
+                    "priority": "routine", "arrived_at": now,
+                    "department_code": appointment.get("service_code"),
+                    "created_by_subject": principal.subject,
+                }, session=session)
+                await _audit(db, session, principal, "appointment.check_in", appointment_id,
+                             payload.tenant_id, payload.facility_id, {"queue_id": queue_id})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="Appointment already has a queue entry") from exc
+    return {"appointment_id": appointment_id, "queue_id": queue_id,
+            "status": "checked_in", "queue_status": "waiting", "checked_in_at": now}
 
 
 @router.post("/{appointment_id}/cancel")
