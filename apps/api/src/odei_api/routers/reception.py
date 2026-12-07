@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from odei_api.audit import append_audit_event
+from odei_api.routers.appointments import _practitioner_schedule_lock_id
 from odei_api.security import Principal, authorize_facility_access, require_principal
 
 router = APIRouter(prefix="/reception", tags=["reception"])
@@ -78,25 +79,43 @@ async def create_appointment(payload: AppointmentCreate, request: Request,
         "created_by_subject": principal.subject,
     }
     client = request.app.state.mongo_client
-    async with await client.start_session() as session:
-        async with session.start_transaction():
-            if payload.practitioner_subject:
-                conflict = await db.appointments.find_one({
-                    "tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
-                    "practitioner_subject": payload.practitioner_subject,
-                    "status": {"$in": ["booked", "checked_in", "in_service"]},
-                    "starts_at": {"$lt": payload.ends_at}, "ends_at": {"$gt": payload.starts_at},
-                }, session=session, projection={"_id": 1})
-                if conflict:
-                    raise HTTPException(status_code=409, detail="Practitioner has an overlapping appointment")
-            await db.appointments.insert_one(record, session=session)
-            await append_audit_event(
-                db, actor_id=f"{principal.issuer}|{principal.subject}",
-                action="appointment.create", resource_type="appointment",
-                resource_id=appointment_id, tenant_id=payload.tenant_id, outcome="success",
-                metadata={"facility_id": payload.facility_id, "patient_id": payload.patient_id},
-                session=session,
-            )
+    try:
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                if payload.practitioner_subject:
+                    # Use the same practitioner lock as /appointments so the two
+                    # booking entry points cannot bypass one another.
+                    lock_key = _practitioner_schedule_lock_id(
+                        payload.tenant_id, payload.facility_id, payload.practitioner_subject
+                    )
+                    await db.appointment_schedule_locks.update_one(
+                        {"_id": lock_key},
+                        {"$inc": {"revision": 1}, "$set": {
+                            "tenant_id": payload.tenant_id,
+                            "facility_id": payload.facility_id,
+                            "practitioner_subject": payload.practitioner_subject,
+                            "updated_at": now,
+                        }},
+                        upsert=True, session=session,
+                    )
+                    conflict = await db.appointments.find_one({
+                        "tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
+                        "practitioner_subject": payload.practitioner_subject,
+                        "status": {"$in": ["booked", "checked_in", "in_service"]},
+                        "starts_at": {"$lt": payload.ends_at}, "ends_at": {"$gt": payload.starts_at},
+                    }, session=session, projection={"_id": 1})
+                    if conflict:
+                        raise HTTPException(status_code=409, detail="Practitioner has an overlapping appointment")
+                await db.appointments.insert_one(record, session=session)
+                await append_audit_event(
+                    db, actor_id=f"{principal.issuer}|{principal.subject}",
+                    action="appointment.create", resource_type="appointment",
+                    resource_id=appointment_id, tenant_id=payload.tenant_id, outcome="success",
+                    metadata={"facility_id": payload.facility_id, "patient_id": payload.patient_id},
+                    session=session,
+                )
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="Practitioner schedule is being updated; retry booking") from exc
     return {"appointment_id": appointment_id, "status": "booked", "created_at": now}
 
 
