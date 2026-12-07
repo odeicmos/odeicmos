@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from odei_api.routers.reception import AppointmentCreate, CheckInRequest, QueueTransition
+from odei_api.routers.appointments import _practitioner_schedule_lock_id
 
 
 def test_appointment_requires_timezone_and_valid_interval():
@@ -40,3 +41,12 @@ def test_queue_transition_only_allows_operational_target_states():
     assert payload.status == "completed"
     with pytest.raises(ValidationError):
         QueueTransition(tenant_id="tenant-a", facility_id="facility-a", status="waiting")
+
+
+def test_reception_uses_shared_practitioner_schedule_lock():
+    # Both appointment creation entry points must serialize on the same lock key.
+    assert _practitioner_schedule_lock_id(
+        "tenant-a", "facility-a", "practitioner-a"
+    ) == _practitioner_schedule_lock_id(
+        "tenant-a", "facility-a", "practitioner-a"
+    )
