@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from odei_api.schemas import RoleAssignmentCreate, RoleAssignmentRevoke
 from odei_api.security import Principal, authorize_facility_access
+from odei_api.routers.control_plane import _actor_id
 
 
 class FakeCollection:
@@ -134,3 +135,11 @@ def test_every_domain_authorization_role_can_be_assigned_and_revoked(role):
     }
     assert RoleAssignmentCreate(**values).role == role
     assert RoleAssignmentRevoke(**(values | {"reason": "Access no longer required"})).role == role
+
+
+
+def test_platform_audit_actor_is_issuer_qualified():
+    principal = Principal(
+        subject="same-subject", issuer="https://issuer.example", claims={}
+    )
+    assert _actor_id(principal) == "https://issuer.example|same-subject"
