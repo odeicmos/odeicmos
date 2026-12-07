@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from pymongo.errors import DuplicateKeyError
 from odei_api.audit import append_audit_event
 from odei_api.security import Principal, authorize_facility_access, require_principal
 
@@ -72,14 +73,17 @@ async def create_bed(payload: BedCreate, request: Request,
     bed_id, now = str(uuid4()), datetime.now(timezone.utc)
     record = payload.model_dump() | {"bed_id": bed_id, "status": "available", "created_at": now}
     client = request.app.state.mongo_client
-    async with await client.start_session() as session:
-        async with session.start_transaction():
-            if await db.beds.find_one({"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
-                                       "bed_code": payload.bed_code}, session=session):
-                raise HTTPException(status_code=409, detail="Bed code already exists")
-            await db.beds.insert_one(record, session=session)
-            await _audit(db, session, principal, "inpatient.bed.create", "bed", bed_id,
-                         payload.tenant_id, payload.facility_id)
+    try:
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                if await db.beds.find_one({"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
+                                           "bed_code": payload.bed_code}, session=session):
+                    raise HTTPException(status_code=409, detail="Bed code already exists")
+                await db.beds.insert_one(record, session=session)
+                await _audit(db, session, principal, "inpatient.bed.create", "bed", bed_id,
+                             payload.tenant_id, payload.facility_id)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="Bed code already exists") from exc
     return {"bed_id": bed_id, "bed_code": payload.bed_code, "status": "available"}
 
 
@@ -97,24 +101,29 @@ async def admit_patient(payload: AdmissionCreate, request: Request,
         raise HTTPException(status_code=404, detail="Active patient and open inpatient encounter are required")
     admission_id, now = str(uuid4()), datetime.now(timezone.utc)
     client = request.app.state.mongo_client
-    async with await client.start_session() as session:
-        async with session.start_transaction():
-            bed = await db.beds.find_one({"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
-                "bed_code": payload.bed_code, "status": "available"}, session=session)
-            if bed is None:
-                raise HTTPException(status_code=409, detail="Bed is unavailable or not configured")
-            changed = await db.beds.update_one({"_id": bed["_id"], "status": "available"},
-                {"$set": {"status": "occupied", "current_admission_id": admission_id,
-                          "updated_at": now}}, session=session)
-            if changed.modified_count != 1:
-                raise HTTPException(status_code=409, detail="Bed allocation conflict")
-            await db.admissions.insert_one(payload.model_dump() | {
-                "admission_id": admission_id, "status": "admitted", "bed_code": payload.bed_code,
-                "admitted_at": now, "admitting_issuer": principal.issuer,
-                "admitting_subject": principal.subject,
-            }, session=session)
-            await _audit(db, session, principal, "inpatient.admit", "admission", admission_id,
-                         payload.tenant_id, payload.facility_id, {"bed_code": payload.bed_code})
+    try:
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                bed = await db.beds.find_one({"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
+                    "bed_code": payload.bed_code, "status": "available"}, session=session)
+                if bed is None:
+                    raise HTTPException(status_code=409, detail="Bed is unavailable or not configured")
+                changed = await db.beds.update_one({"_id": bed["_id"], "status": "available"},
+                    {"$set": {"status": "occupied", "current_admission_id": admission_id,
+                              "updated_at": now}}, session=session)
+                if changed.modified_count != 1:
+                    raise HTTPException(status_code=409, detail="Bed allocation conflict")
+                await db.admissions.insert_one(payload.model_dump() | {
+                    "admission_id": admission_id, "status": "admitted", "bed_code": payload.bed_code,
+                    "admitted_at": now, "admitting_issuer": principal.issuer,
+                    "admitting_subject": principal.subject,
+                }, session=session)
+                await _audit(db, session, principal, "inpatient.admit", "admission", admission_id,
+                             payload.tenant_id, payload.facility_id, {"bed_code": payload.bed_code})
+    except DuplicateKeyError as exc:
+        raise HTTPException(
+            status_code=409, detail="Patient already has an active admission or bed allocation conflicts"
+        ) from exc
     return {"admission_id": admission_id, "bed_code": payload.bed_code,
             "status": "admitted", "admitted_at": now}
 
