@@ -102,7 +102,7 @@ async def book_appointment(payload: AppointmentCreate, request: Request,
                     conflict = await db.appointments.find_one({
                         "tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
                         "practitioner_subject": payload.practitioner_subject,
-                        "status": {"$in": ["booked", "checked_in"]},
+                        "status": {"$in": ["booked", "checked_in", "in_service"]},
                         "starts_at": {"$lt": payload.ends_at}, "ends_at": {"$gt": payload.starts_at},
                     }, session=session, projection={"_id": 1})
                     if conflict:
