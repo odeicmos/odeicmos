@@ -47,7 +47,10 @@ class RoleAssignmentCreate(BaseModel):
     role: Literal[
         "facility_admin", "clinician", "nurse", "pharmacist", "lab_scientist",
         "vaccinator", "receptionist", "finance_officer", "procurement_officer",
-        "claims_officer", "auditor", "read_only",
+        "claims_officer", "medical_records_officer", "privacy_officer",
+        "data_protection_officer", "maintenance_officer", "clinical_engineer",
+        "quality_officer", "clinical_governance_officer", "hr_manager",
+        "auditor", "read_only",
     ]
     effective_from: datetime | None = None
     effective_until: datetime | None = None
@@ -71,7 +74,10 @@ class RoleAssignmentRevoke(BaseModel):
     role: Literal[
         "facility_admin", "clinician", "nurse", "pharmacist", "lab_scientist",
         "vaccinator", "receptionist", "finance_officer", "procurement_officer",
-        "claims_officer", "auditor", "read_only",
+        "claims_officer", "medical_records_officer", "privacy_officer",
+        "data_protection_officer", "maintenance_officer", "clinical_engineer",
+        "quality_officer", "clinical_governance_officer", "hr_manager",
+        "auditor", "read_only",
     ]
     reason: str = Field(min_length=5, max_length=1000)
 
