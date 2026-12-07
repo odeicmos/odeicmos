@@ -65,6 +65,13 @@ class MedicationOrderCreate(BaseModel):
     encounter_id: str = Field(min_length=1, max_length=64)
     lines: list[MedicationLine] = Field(min_length=1, max_length=50)
 
+    @model_validator(mode="after")
+    def medication_codes_must_be_unique(self):
+        codes = [line.medication_code for line in self.lines]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Medication codes must be unique within an order")
+        return self
+
 
 class DispenseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
