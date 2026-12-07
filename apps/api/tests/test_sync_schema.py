@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
 from odei_api.routers.sync import (
-    DeviceEnrollmentCreate, DeviceRevocationCreate, OfflineChange, SyncBatchCreate, _signed_bytes,
+    DeviceEnrollmentCreate, DeviceRevocationCreate, OfflineChange, SyncBatchCreate, _signed_bytes, SYNC_PAYLOAD_ROLES,
 )
 
 
@@ -81,3 +81,14 @@ def test_device_revocation_requires_a_reason():
         DeviceRevocationCreate(
             tenant_id="tenant-a", facility_id="facility-a", reason="lost",
         )
+
+
+
+def test_raw_sync_payload_access_is_restricted_to_privacy_control_roles():
+    assert set(SYNC_PAYLOAD_ROLES) == {
+        "facility_admin", "privacy_officer", "data_protection_officer",
+    }
+    assert not set(SYNC_PAYLOAD_ROLES).intersection({
+        "clinician", "nurse", "pharmacist", "lab_scientist",
+        "finance_officer", "procurement_officer", "medical_records_officer",
+    })
