@@ -188,23 +188,27 @@ async def transition_queue_entry(queue_id: str, payload: QueueTransition,
             if changed.modified_count != 1:
                 raise HTTPException(status_code=409, detail="Queue entry changed; retry")
             if payload.status == "in_service":
-                await db.appointments.update_one(
+                appointment_changed = await db.appointments.update_one(
                     {"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
                      "appointment_id": entry["appointment_id"], "status": "checked_in"},
                     {"$set": {"status": "in_service", "service_started_at": now}}, session=session,
                 )
             elif payload.status == "completed":
-                await db.appointments.update_one(
+                appointment_changed = await db.appointments.update_one(
                     {"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
                      "appointment_id": entry["appointment_id"], "status": "in_service"},
                     {"$set": {"status": "completed", "completed_at": now}}, session=session,
                 )
             elif payload.status == "cancelled":
-                await db.appointments.update_one(
+                appointment_changed = await db.appointments.update_one(
                     {"tenant_id": payload.tenant_id, "facility_id": payload.facility_id,
                      "appointment_id": entry["appointment_id"], "status": {"$in": ["checked_in", "in_service"]}},
                     {"$set": {"status": "cancelled", "cancelled_at": now,
                               "cancellation_reason": payload.reason}}, session=session,
+                )
+            if appointment_changed.modified_count != 1:
+                raise HTTPException(
+                    status_code=409, detail="Appointment state is inconsistent; queue transition rolled back"
                 )
             await append_audit_event(
                 db, actor_id=f"{principal.issuer}|{principal.subject}",
