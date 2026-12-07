@@ -261,6 +261,14 @@ async def record_medication_administration(
                               if line["medication_code"] == payload.medication_code]
                 if len(prescribed) != 1:
                     raise HTTPException(status_code=422, detail="Medication code must identify exactly one prescribed line")
+                # Serialize bedside administration decisions on the parent order.
+                # Without this write, concurrent transactions can both aggregate the same
+                # prior total and collectively administer more than was dispensed.
+                claimed = await db.medication_orders.update_one({
+                    "_id": order["_id"], "status": "dispensed",
+                }, {"$inc": {"administration_revision": 1}}, session=session)
+                if claimed.modified_count != 1:
+                    raise HTTPException(status_code=409, detail="Medication order changed; retry administration")
                 if payload.action == "administered":
                     dispensed_qty = sum(
                         int(item["quantity"]) for item in order.get("dispense_allocations", [])
@@ -293,6 +301,13 @@ async def record_medication_administration(
     except Exception as exc:
         if exc.__class__.__name__ == "DuplicateKeyError":
             raise HTTPException(status_code=409, detail="Administration idempotency key already used") from exc
+        # MongoDB may abort a competing transaction with a write conflict when
+        # both administrations contend on the parent order document.
+        if getattr(exc, "code", None) == 112 or (
+            callable(getattr(exc, "has_error_label", None))
+            and exc.has_error_label("TransientTransactionError")
+        ):
+            raise HTTPException(status_code=409, detail="Concurrent medication administration; retry") from exc
         raise
     return {"administration_id": administration_id, "order_id": payload.order_id,
             "action": payload.action, "occurred_at": now}
