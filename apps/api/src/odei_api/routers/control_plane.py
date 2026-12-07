@@ -14,6 +14,10 @@ from odei_api.security import Principal, require_platform_admin
 router = APIRouter(prefix="/control-plane", tags=["control-plane"])
 
 
+def _actor_id(principal: Principal) -> str:
+    return f"{principal.issuer}|{principal.subject}"
+
+
 def database(request: Request):
     db = getattr(request.app.state, "mongo_database", None)
     if db is None:
@@ -41,11 +45,11 @@ async def create_tenant(payload: TenantCreate, request: Request,
                         principal: Principal = Depends(require_platform_admin)):
     now = datetime.now(timezone.utc)
     record = payload.model_dump() | {
-        "status": "active", "created_at": now, "created_by": principal.subject,
+        "status": "active", "created_at": now, "created_by_issuer": principal.issuer, "created_by_subject": principal.subject,
     }
     try:
         await _insert_with_audit(
-            request, "tenants", record, actor=principal.subject, action="tenant.create",
+            request, "tenants", record, actor=_actor_id(principal), action="tenant.create",
             resource_type="tenant", resource_id=payload.tenant_id, tenant_id=payload.tenant_id,
         )
     except DuplicateKeyError as exc:
@@ -62,11 +66,11 @@ async def create_organization(payload: OrganizationCreate, request: Request,
         raise HTTPException(status_code=404, detail="Active tenant not found")
     now = datetime.now(timezone.utc)
     record = payload.model_dump() | {
-        "status": "active", "created_at": now, "created_by": principal.subject,
+        "status": "active", "created_at": now, "created_by_issuer": principal.issuer, "created_by_subject": principal.subject,
     }
     try:
         await _insert_with_audit(
-            request, "organizations", record, actor=principal.subject,
+            request, "organizations", record, actor=_actor_id(principal),
             action="organization.create", resource_type="organization",
             resource_id=payload.organization_id, tenant_id=payload.tenant_id,
         )
@@ -88,11 +92,11 @@ async def create_facility(payload: FacilityCreate, request: Request,
         raise HTTPException(status_code=404, detail="Active organization not found")
     now = datetime.now(timezone.utc)
     record = payload.model_dump() | {
-        "status": "active", "created_at": now, "created_by": principal.subject,
+        "status": "active", "created_at": now, "created_by_issuer": principal.issuer, "created_by_subject": principal.subject,
     }
     try:
         await _insert_with_audit(
-            request, "facilities", record, actor=principal.subject,
+            request, "facilities", record, actor=_actor_id(principal),
             action="facility.create", resource_type="facility",
             resource_id=payload.facility_id, tenant_id=payload.tenant_id,
         )
@@ -116,11 +120,11 @@ async def create_role_assignment(
         raise HTTPException(status_code=404, detail="Active facility not found")
     now = datetime.now(timezone.utc)
     record = payload.model_dump() | {
-        "status": "active", "created_at": now, "created_by": principal.subject,
+        "status": "active", "created_at": now, "created_by_issuer": principal.issuer, "created_by_subject": principal.subject,
     }
     try:
         await _insert_with_audit(
-            request, "role_assignments", record, actor=principal.subject,
+            request, "role_assignments", record, actor=_actor_id(principal),
             action="role_assignment.create", resource_type="role_assignment",
             resource_id=f"{payload.user_issuer}:{payload.user_id}:{payload.facility_id}:{payload.role}",
             tenant_id=payload.tenant_id,
@@ -158,14 +162,14 @@ async def revoke_role_assignment(
                 {**query, "_id": assignment["_id"]},
                 {"$set": {
                     "status": "revoked", "revoked_at": now,
-                    "revoked_by": principal.subject, "revocation_reason": payload.reason,
+                    "revoked_by_issuer": principal.issuer, "revoked_by_subject": principal.subject, "revocation_reason": payload.reason,
                 }},
                 session=session,
             )
             if result.modified_count != 1:
                 raise HTTPException(status_code=409, detail="Role assignment changed; retry")
             await append_audit_event(
-                db, actor_id=principal.subject, action="role_assignment.revoke",
+                db, actor_id=_actor_id(principal), action="role_assignment.revoke",
                 resource_type="role_assignment",
                 resource_id=f"{payload.user_issuer}:{payload.user_id}:{payload.facility_id}:{payload.role}",
                 tenant_id=payload.tenant_id, outcome="success", session=session,
