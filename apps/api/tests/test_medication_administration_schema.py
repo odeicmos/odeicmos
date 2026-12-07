@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from odei_api.routers.pharmacy import MedicationAdministrationCreate
+from odei_api.routers.pharmacy import MedicationAdministrationCreate, MedicationOrderCreate
 
 
 def base(**overrides):
@@ -47,9 +47,6 @@ def test_administration_idempotency_key_is_required_and_bounded():
         MedicationAdministrationCreate(**base(idempotency_key="short"))
     with pytest.raises(ValidationError):
         MedicationAdministrationCreate(**base(idempotency_key="x" * 129))
-
-
-from odei_api.routers.pharmacy import MedicationOrderCreate
 
 
 def test_medication_order_rejects_duplicate_medication_codes():
