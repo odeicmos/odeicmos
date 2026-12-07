@@ -40,3 +40,10 @@ def test_withheld_or_refused_requires_reason_and_zero_quantity():
 def test_administration_rejects_unexpected_fields():
     with pytest.raises(ValidationError):
         MedicationAdministrationCreate(**base(unreviewed_override=True))
+
+
+def test_administration_idempotency_key_is_required_and_bounded():
+    with pytest.raises(ValidationError):
+        MedicationAdministrationCreate(**base(idempotency_key="short"))
+    with pytest.raises(ValidationError):
+        MedicationAdministrationCreate(**base(idempotency_key="x" * 129))
