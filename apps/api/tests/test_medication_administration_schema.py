@@ -47,3 +47,20 @@ def test_administration_idempotency_key_is_required_and_bounded():
         MedicationAdministrationCreate(**base(idempotency_key="short"))
     with pytest.raises(ValidationError):
         MedicationAdministrationCreate(**base(idempotency_key="x" * 129))
+
+
+from odei_api.routers.pharmacy import MedicationOrderCreate
+
+
+def test_medication_order_rejects_duplicate_medication_codes():
+    line = {
+        "medication_code": "AMOX500", "display_name": "Amoxicillin",
+        "dose": "500 mg", "route": "oral", "frequency": "three times daily",
+        "quantity": 21,
+    }
+    with pytest.raises(ValidationError):
+        MedicationOrderCreate(
+            tenant_id="tenant-a", facility_id="facility-a",
+            patient_id="patient-a", encounter_id="encounter-a",
+            lines=[line, line | {"quantity": 7}],
+        )
